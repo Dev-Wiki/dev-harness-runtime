@@ -10,6 +10,29 @@ import { readConfirmedVerificationCommands } from '../../dist/discovery/project.
 
 const execute = promisify(execFile);
 
+test('equivalent bilingual headers identify confirmed commands and still reject duplicate or mismatched columns', () => {
+  const text = '## 已确认命令（人工维护）\n\n| 状态（Status） | 用途 (Purpose) | Command（命令） |\n|---|---|---|\n| confirmed | test | `node --test` |\n| candidate | quick | `node unconfirmed` |';
+  assert.deepEqual(readConfirmedVerificationCommands(text, 'HARNESS.md'), [{ purpose: 'test', command: 'node --test' }]);
+  assert.throws(() => readConfirmedVerificationCommands(text.replace('Command（命令）', '命令（Status）'), 'HARNESS.md'), error =>
+    error.code === 'PROJECT_CONTRACT_MISSING' && error.line === 3 && /命令/u.test(error.message));
+  assert.throws(() => readConfirmedVerificationCommands(text.replace('用途 (Purpose)', '状态 (Status)'), 'HARNESS.md'), error =>
+    error.code === 'PROJECT_CONTRACT_MISSING' && error.line === 3 && /duplicate/i.test(error.message));
+});
+
+test('doctor locates shell-only commands without changing the eligibility of other purposes', async (t) => {
+  const { root } = await repository(t);
+  await writeFile(join(root, 'HARNESS.md'), harness + '| confirmed | Release checks | `node test && node lint` | test |\n| confirmed | n/a | `N/A` | build |\n'
+    + '| confirmed | Scoped tests | `PYTHONPATH=. pytest tests` | quick |\n| confirmed | Setup | `source scripts/env.sh` | bugfix |\n');
+  const diagnostics = await discoverProject(root, { doctor: true });
+  assert.ok(diagnostics.issues.some(issue => issue.code === 'VERIFICATION_PLAN_INVALID'
+    && /"test".*命令 column 3.*HARNESS.md:11/u.test(issue.message)));
+  assert.ok(diagnostics.issues.some(issue => /"quick".*environment assignments.*HARNESS.md:13/u.test(issue.message)));
+  assert.ok(diagnostics.issues.some(issue => /"bugfix".*Sourcing a script.*HARNESS.md:14/u.test(issue.message)));
+  const project = await discoverProject(root);
+  assert.deepEqual(project.issues, []);
+  assert.deepEqual(project.verificationCommands.map(entry => entry.purpose), ['full', 'test', 'quick', 'bugfix']);
+});
+
 test('legacy confirmed lists report the table contract and owning migration skill', () => {
   assert.throws(() => readConfirmedVerificationCommands('## 已确认命令（人工维护）\n\n- **test**: `node --test`\n', 'HARNESS.md'), error => {
     assert.equal(error.code, 'PROJECT_CONTRACT_MISSING');
@@ -108,6 +131,25 @@ test('governance ownership and a unique Dashboard resolve dual roots', async (t)
   assert.equal(project.gitWorkflowPath, join(root, 'docs', 'GIT_WORKFLOW.md'));
   await writeFile(join(root, 'doc', 'guide.md'), '# Guide\n');
   await writeFile(join(root, 'AGENTS.md'), '[Workflow](docs/GIT_WORKFLOW.md)\n[Guide](doc/guide.md)\n');
+  await assert.rejects(discoverProject(root), { code: 'DOCS_ROOT_AMBIGUOUS' });
+});
+
+test('a unique active root coexists with narrow workflow and audit links across roots, including Unicode fragments', async (t) => {
+  const { root } = await repository(t);
+  await mkdir(join(root, 'doc', 'audit'), { recursive: true });
+  await writeFile(join(root, 'doc', 'GIT_WORKFLOW.md'), '# Workflow');
+  await writeFile(join(root, 'doc', 'audit', 'Report.md'), '# Historical report');
+  await writeFile(join(root, 'docs', '说明 文档.md'), '# 文档');
+  const governance = '[指南](docs/说明%20文档.md#中文书签)\n[工作流](doc/GIT_WORKFLOW.md#提交)\n[既有审计](doc/audit/Report.md)\n'
+    + '[外部参考](https://example.invalid/docs/GIT_WORKFLOW.md#中文)\n';
+  await writeFile(join(root, 'AGENTS.md'), governance);
+  const project = await discoverProject(root, { doctor: true });
+  assert.equal(project.docsRoot, join(root, 'docs'));
+  assert.equal(project.gitWorkflowPath, join(root, 'doc', 'GIT_WORKFLOW.md'));
+  await writeFile(join(root, 'AGENTS.md'), governance + '[非法](docs/../../outside#导航)\n');
+  await assert.rejects(discoverProject(root), { code: 'PATH_ESCAPE' });
+  await writeFile(join(root, 'AGENTS.md'), governance + '[目录](doc/README.md#独立文档)\n');
+  await writeFile(join(root, 'doc', 'README.md'), '# Independent documentation');
   await assert.rejects(discoverProject(root), { code: 'DOCS_ROOT_AMBIGUOUS' });
 });
 

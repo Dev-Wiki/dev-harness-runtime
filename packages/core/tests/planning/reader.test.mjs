@@ -101,6 +101,15 @@ for (const blocker of ['G1 待确认', '已解除', '正常', '无。']) {
   });
 }
 
+test('diagnostics identify the offending active table or status and preserve local human-only states', async (t) => {
+  const project = await makeProject(t, { rows: [{ id: 'A', status: '⏸ 待现场验收' }] });
+  await assert.rejects(readPlan(project), error => error.path === project.dashboardPath && error.line === 11
+    && /A.*状态.*待现场验收/u.test(error.message));
+  await editDashboard(project, text => text.replace('| 任务 |', '| 需求项 |'));
+  await assert.rejects(readPlan(project), error => error.path === project.dashboardPath && error.line === 9
+    && /任务/u.test(error.message) && /需求项/u.test(error.message));
+});
+
 test('blank blockers make the plan incomplete rather than an executable or blocked queue', async (t) => {
   for (const blocker of ['', '   ']) {
     await rejectsPlan(await makeProject(t, { rows: [{ id: 'A', blocker }] }));

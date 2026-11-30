@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## v0.1.2 — 2026-11-30
+
 ### Added
 
 - Complete English counterparts for platform support, public contracts, recovery and migration, build / release, and contributor documentation. English navigation links to the corresponding English bodies.
@@ -11,6 +13,13 @@
 ### Changed
 
 - Generate and check Chinese and English platform matrices from the same verified manifest and Registry. The release-notes tool supports selecting the English changelog.
+- Status can answer a progress question in an ordinary conversation from the work observed there. Looking up a Runtime record still uses its Run ID.
+
+### Fixed
+
+- Reuse system tools from the existing read-only mount during Codex execution. Provider diagnostics identify the failing path, owner, and mode so operators can check UID mapping in the parent sandbox.
+- Resolve governance links with section fragments and projects that keep their Git workflow or audit report outside the active Dashboard's documentation root.
+- Read confirmed command tables with matching bilingual headers. Show the field and source location for shell-only commands and incompatible planning tables in `doctor`.
 
 ## v0.1.1 — 2026-09-30
 

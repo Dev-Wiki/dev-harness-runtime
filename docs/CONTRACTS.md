@@ -22,6 +22,8 @@ HostEnvironment 提供 repoRoot / privateGitDir、os / architecture、Node / Git
 
 遵循上游 docs root 规则：用户显式值优先，其次看已有治理或活跃计划归属，只有 doc 或 docs 时使用该根，两者冲突且不能证明唯一归属时拒绝。Reader 不自动创建文档树。Dashboard 是唯一活跃索引，TaskDetails 若存在只允许兼容跳转，不作为第二索引。
 
+治理文档可以链接到仓库文件内的中文章节。发现文档根时，仅解析链接的文件部分，并检查大小写和仓库边界。如果只有一个根有活动看板，另一个根仅被引用来存放既有 `GIT_WORKFLOW.md` 或 `audit/Report.md`，沿用看板所在根并保留专业文档路径。两个根都有独立治理依据、无法区分时，使用 `--docs-root` 指定项目确认的根。任务文件和验证输入仍按完整路径校验。
+
 自动执行要求项目已有有效 HEAD、AGENTS.md、HARNESS.md 和可解析的权威验证入口。doctor 可在缺项项目只读运行并报告 `UNBORN_HEAD` / `PROJECT_CONTRACT_MISSING`；人工完成 R0、V0 不受 Runtime 尚未建立的执行门禁限制。
 
 ### 支持的 Markdown 子集
@@ -305,6 +307,8 @@ CLI 退出码：0 表示请求模式正常结束；2 表示参数或不支持的
 [Core](../packages/core/src/index.ts) 提供 `discoverProject(cwd, options)`、`readPlan(project)`、`selectTask(plan, selection)`。Discovery 使用真实 Git 解析主仓 / linked worktree 的 repoRoot、privateGitDir、HEAD 和 `--git-path dev-harness-runtime`，只读取、不创建状态目录。显式 docsRoot 优先；双根先按治理链接判定归属，再以唯一 Dashboard 归属判定，不能证明时拒绝。doctor 模式可返回缺少 HEAD / 项目契约的 issues，不将该项目升级为可执行状态。
 
 HARNESS 读取“已确认命令（人工维护）”内按列名识别的表格，收集 confirmed 命令，至少包含 test / quick / bugfix / full 之一。重复列、重复用途、嵌套表格和隐藏 HTML 拒绝；候选命令不获得执行资格。旧单值列表不自动取得执行资格；错误说明用途、命令、状态三列及 `dev-harness-commands` 迁移入口。Context 刷新保留人工确认区，不能代替命令确认。读取层只返回命令文本；K4-V 复用该解析器冻结来源、核对 literal argv 并在受控进程中独立验证。
+
+列名支持精确的中英文对照，例如 `用途（Purpose）`、`命令（Command）` 和 `状态（Status）`，也接受对应英文在前及半角括号。重复含义的列仍须消除。`N/A` 表示该用途没有可执行入口。只读 `doctor` 会指出命令或活跃表的文件、相关行和字段。已确认命令含前置环境赋值、`source` 或 shell 组合时，诊断标出该用途并保留其他用途。只有真正需要自动派发时才需准备具有相同验证范围的独立入口。
 
 Planning 使用 [markdown-it 的结构 token](https://markdown-it.github.io/markdown-it/documents/Architecture.html)，固定依赖 15.0.2。仅在目标段落中读取表格与顶层有序列表，按表头映射字段；转义管道保留为单元格内容，代码块和普通段落中的任务示例不形成工作顺序。原始表格行另校验列数，避免解析器自动补齐 / 截断掩盖坏输入。单份 Planning Markdown 限 2 MB，超限明确拒绝，不截断后继续选择。
 

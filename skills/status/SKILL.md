@@ -9,6 +9,8 @@ description: 查询 dev-harness-runtime Run 的紧凑状态、验证摘要和私
 
 通过上述受信入口的 `--help` 确认受支持的只读状态入口，再按用户指定的 Run 查询。使用 `status --run <run-id>`（也支持位置 Run ID）；入口缺失时说明不可用并停止，不自行从结果目录推断执行状态。
 
+普通对话任务尚未通过 Core 建立 Run 时，说明该任务没有可查询的 Run ID。用户在进行中的任务里顺便问状态时，可依据原对话已观察到的进度作答，并依其原授权继续任务。只有明确要查另一个既有 Run 而无法定位时，才请用户提供 ID。
+
 用户明确请求插件安装自检时，只运行包内入口的 `--version` 与必要的 `--help`，报告实际版本和入口类型后停止；自检不调用 run、resume 或 reconcile，也不读取项目计划或私有 Run 状态。
 
 只展示 Core 返回的 runId、taskId、status、summary、verification summary、commitSha、nextTask、logRef。缺失字段省略；错误或能力限制写入简短 summary，不捏造完成记录。nextTask 只是 Core 提供的信息，不授予执行权限；commitSha 只采用 Core 接受记录。

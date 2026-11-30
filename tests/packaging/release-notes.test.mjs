@@ -9,6 +9,7 @@ import test from 'node:test';
 
 const run = promisify(execFile);
 const script = fileURLToPath(new URL('../../scripts/release-notes.mjs', import.meta.url));
+const tag = 'v' + JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')).version;
 const notes = async (args) => {
   const root = await mkdtemp(join(tmpdir(), 'dhr-release-notes-'));
   const output = join(root, 'notes.md');
@@ -27,21 +28,22 @@ const notes = async (args) => {
 };
 const section = async (file) => {
   const changelog = await readFile(new URL(`../../${file}`, import.meta.url), 'utf8');
-  const version = changelog.split(/^## /mu).find((entry) => entry.startsWith('v0.1.1 — '));
+  const version = changelog.split(/^## /mu).find((entry) => entry.startsWith(`${tag} — `));
+  assert.ok(version, `${file} has no section for ${tag}`);
   return version.slice(version.indexOf('\n') + 1).trim();
 };
 
 test('release notes retain the default Chinese changelog selection', async () => {
-  const stdout = await notes(['v0.1.1']);
-  assert.equal(stdout, `发布 v0.1.1\n\n${await section('CHANGELOG.md')}\n`);
+  const stdout = await notes([tag]);
+  assert.equal(stdout, `发布 ${tag}\n\n${await section('CHANGELOG.md')}\n`);
 });
 
 test('release notes select the matching complete English version', async () => {
-  const stdout = await notes(['v0.1.1', '--language', 'en']);
-  assert.equal(stdout, `Release v0.1.1\n\n${await section('CHANGELOG.en.md')}\n`);
+  const stdout = await notes([tag, '--language', 'en']);
+  assert.equal(stdout, `Release ${tag}\n\n${await section('CHANGELOG.en.md')}\n`);
 });
 
 test('release notes reject unsupported language options and missing versions', async () => {
-  await assert.rejects(run(process.execPath, [script, 'v0.1.1', '--language', 'fr']), /Expected optional --language/u);
+  await assert.rejects(run(process.execPath, [script, tag, '--language', 'fr']), /Expected optional --language/u);
   await assert.rejects(run(process.execPath, [script, 'v99.0.0', '--language', 'en']), /CHANGELOG\.en\.md has no section/u);
 });

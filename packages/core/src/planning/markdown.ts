@@ -3,7 +3,7 @@ import { PlanningError } from './types.js';
 const markdown = new MarkdownIt({ html: true, linkify: false, typographer: false });
 export interface MarkdownDocument { tokens: Token[]; lines: string[]; path: string }
 export interface Cell { text: string; tokens: Token[] }
-export interface Table { headers: string[]; rows: Map<string, Cell>[] }
+export interface Table { headerLine: number; headers: string[]; rows: Map<string, Cell>[] }
 export function textOf(tokens: readonly Token[]): string {
   return tokens.map((token) => ['text', 'code_inline'].includes(token.type) ? token.content : ['softbreak', 'hardbreak'].includes(token.type) ? ' ' : '').join('').trim();
 }
@@ -69,16 +69,21 @@ export function tables(document: MarkdownDocument, tokens: readonly Token[]): Ta
       if (token.type === 'tr_close') rows.push(row);
     }
     const headers = rows.shift()?.map((cell) => cell.text) ?? [];
-    if (new Set(headers).size !== headers.length) throw new PlanningError('PLAN_AMBIGUOUS', 'Duplicate table columns', document.path);
+    const headerLine = (open.map?.[0] ?? 0) + 1;
+    if (new Set(headers).size !== headers.length) throw new PlanningError('PLAN_AMBIGUOUS', 'Duplicate table columns; use distinct header names', document.path, headerLine);
     if (open.map) for (let line = open.map[0]; line < open.map[1]; line++) {
       if (rawCellCount(document.lines[line] ?? '') !== headers.length) throw new PlanningError('UNSUPPORTED_PLAN_FORMAT', 'Table row column count mismatch', document.path, line + 1);
     }
-    result.push({ headers, rows: rows.map((cells) => new Map(headers.map((header, at) => [header, cells[at] ?? { text: '', tokens: [] }]))) });
+    result.push({ headerLine, headers, rows: rows.map((cells) => new Map(headers.map((header, at) => [header, cells[at] ?? { text: '', tokens: [] }]))) });
   }
   return result;
 }
 export function oneTable(document: MarkdownDocument, tokens: readonly Token[], headers: readonly string[]): Table {
-  const found = tables(document, tokens).filter((table) => headers.every((header) => table.headers.includes(header)));
-  if (found.length !== 1) throw new PlanningError('PLAN_AMBIGUOUS', 'Expected one authoritative table with the required headers', document.path);
+  const candidates = tables(document, tokens);
+  const found = candidates.filter((table) => headers.every((header) => table.headers.includes(header)));
+  if (found.length !== 1) {
+    const observed = candidates.map((table) => `line ${table.headerLine}: ${table.headers.join(' | ')}`).join('; ') || 'no table';
+    throw new PlanningError('PLAN_AMBIGUOUS', `Expected one authoritative table with columns [${headers.join(' | ')}]; found ${found.length} matches (${observed}). Check the Runtime handoff format in dev-harness-planning`, document.path, (found[1] ?? candidates[0])?.headerLine);
+  }
   return found[0]!;
 }

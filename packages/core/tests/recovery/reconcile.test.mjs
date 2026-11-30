@@ -26,6 +26,9 @@ function dashboard(archived) {
 }
 
 async function fixture(t, archived = false) {
+  const template = await contractFixture('run-created');
+  // Keep the resolution inside its Run interval even if the host clock steps backwards.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(template.createdAt) + 1000 });
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dhr-reconcile-')));
   let handle;
   t.after(async () => { if (handle) await releaseLock(handle); await rm(root, { recursive: true, force: true }); });
@@ -43,10 +46,9 @@ async function fixture(t, archived = false) {
   await git(root, 'add', '.'); await git(root, 'commit', '-q', '--no-gpg-sign', '-m', 'initial');
   const project = await discoverProject(root);
   handle = await acquireLock(project, { runId: 'reconcile-owner', adapter: 'codex' });
-  const template = await contractFixture('run-created');
   const captured = await captureSnapshot({ project, runId: 'run-a', protocolSource: template.protocolSource, adapterConfigHash: template.adapterConfigHash });
   const { initialUserChangesRef: _i, initialUserChangesHash: _ih, acceptedSnapshotRef: _a, acceptedSnapshotHash: _ah, ...seed } = template;
-  const createdAt = new Date(Date.now() - 1000).toISOString();
+  const createdAt = template.createdAt;
   const initial = await initializeRun(handle, { ...seed, repoIdentity: captured.snapshot.repoIdentity, createdAt, updatedAt: createdAt }, captured.snapshot);
   const executing = await contractFixture('run-execute');
   const failed = await compareAndSwapRun(handle, 'run-a', 0, { ...initial, revision: 1, status: 'FAILED', phase: 'EXECUTE',
@@ -108,6 +110,16 @@ test('resolution must bind the expected revision and include the actual pending 
   }
   await assert.rejects(reconcileRun(f.handle, 'run-a', 1, f.ref, { project: f.project }), pending);
   await assert.rejects(reconcileRun(f.handle, 'run-a', 1, f.ref, { ...f.verifier, verifyEvidence: async () => false }), pending);
+  assert.equal((await readCurrentRun(f.handle, 'run-a')).revision, 1);
+});
+
+test('resolutions before the Run or after the current time are rejected', async (t) => {
+  const f = await fixture(t);
+  for (const [name, at] of [['before-run', Date.parse(f.failed.createdAt) - 1], ['future', Date.now() + 1]]) {
+    const ref = await writeRunEvidence(f.handle, 'run-a', 1, name, { ...f.resolution, createdAt: new Date(at).toISOString() });
+    await assert.rejects(reconcileRun(f.handle, 'run-a', 1, ref, f.verifier),
+      (error) => pending(error) && /Resolution date does not belong to this Run/u.test(error.message));
+  }
   assert.equal((await readCurrentRun(f.handle, 'run-a')).revision, 1);
 });
 

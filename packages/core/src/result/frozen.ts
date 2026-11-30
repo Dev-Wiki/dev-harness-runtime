@@ -5,6 +5,8 @@ import { parseContract, type EvidenceRef, type RunState, type TaskExecutionReque
 import { resolveProjectPath } from '../discovery/paths.js';
 import { readConfirmedVerificationCommands } from '../discovery/project.js';
 import type { LockHandle } from '../lock/index.js';
+import { AcceptanceError, parseLiteralCommand, requireAcceptance } from './command.js';
+export { AcceptanceError, parseLiteralCommand, requireAcceptance } from './command.js';
 import { parseMarkdown, section } from '../planning/markdown.js';
 import { loadRecoverySnapshot, sameRecord } from '../recovery/evidence.js';
 import { recaptureSnapshot } from '../snapshot/capture.js';
@@ -12,12 +14,6 @@ import { assertUnchanged } from '../snapshot/guard.js';
 import type { CapturedSnapshot } from '../snapshot/types.js';
 import { ensureRunEvidence, readEvidence, readRunAtRevision } from '../state/index.js';
 
-export class AcceptanceError extends Error {
-  constructor(readonly code: string, message: string) { super(message); this.name = 'AcceptanceError'; }
-}
-export function requireAcceptance(value: unknown, code: string, message: string): asserts value {
-  if (!value) throw new AcceptanceError(code, message);
-}
 export const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 export const recordName = (prefix: string, identity: string) => `${prefix}-${digest(identity).slice(0, 32)}`;
 export interface AcceptanceCriterion { id: string; text: string }
@@ -45,31 +41,6 @@ export function bindAcceptanceRequest(state: RunState, request: TaskExecutionReq
   requireAcceptance(state.pendingOperation && sameRecord(state.pendingOperation.identity, identity(request))
     && sameRecord(state.pendingOperation.scope, request.scope), 'INVALID_RESULT', 'Request does not bind the current pending Task');
   requireAcceptance(state.status === 'RUNNING' || state.status === 'INTERRUPTED', 'RUN_TERMINAL', 'Acceptance needs an active or interrupted pending operation');
-}
-
-/** Literal argv only: shell evaluation, expansions and pipelines are not verification policy. */
-export function parseLiteralCommand(command: string): string[] {
-  const result: string[] = []; let word = ''; let started = false; let quote = '';
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index]!;
-    requireAcceptance(!['\0', '\r', '\n'].includes(char), 'VERIFICATION_PLAN_INVALID', 'Verification command must be a single literal argv');
-    if (quote) {
-      if (char === quote) quote = '';
-      else {
-        requireAcceptance(quote === "'" || !['$', '`', '\\'].includes(char), 'VERIFICATION_PLAN_INVALID', 'Shell expansion is unsupported');
-        word += char;
-      }
-    } else if (char === "'" || char === '"') { quote = char; started = true; }
-    else if (/\s/u.test(char)) { if (started) { result.push(word); word = ''; started = false; } }
-    else {
-      requireAcceptance(!['$', '`', '\\', '|', '&', ';', '<', '>', '(', ')', '*', '?', '[', ']'].includes(char), 'VERIFICATION_PLAN_INVALID', 'Shell syntax requires an explicitly supported runner');
-      word += char; started = true;
-    }
-  }
-  requireAcceptance(!quote, 'VERIFICATION_PLAN_INVALID', 'Unclosed command quote');
-  if (started) result.push(word);
-  requireAcceptance(result.length > 0 && result.every(Boolean), 'VERIFICATION_PLAN_INVALID', 'Empty argv entries are unsupported');
-  return result;
 }
 
 function text(bytes: Uint8Array): string { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }

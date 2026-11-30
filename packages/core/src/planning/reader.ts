@@ -8,8 +8,8 @@ const idPattern = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/u;
 const states = new Set(['📋 规划中', '🟢 待执行', '🚧 开发中', '📋 远期']);
 const headers = ['任务', '优先级', '状态', '依赖', '下一步 / 阻塞', '详情'];
 export interface PlanningProject { repoRoot: string; docsRoot: string; dashboardPath: string }
-function requireValue(condition: unknown, message: string, path: string): asserts condition {
-  if (!condition) throw new PlanningError('UNSUPPORTED_PLAN_FORMAT', message, path);
+function requireValue(condition: unknown, message: string, path: string, line?: number): asserts condition {
+  if (!condition) throw new PlanningError('UNSUPPORTED_PLAN_FORMAT', message, path, line);
 }
 function identity(text: string, path: string): string {
   requireValue(idPattern.test(text), `Invalid Task identity ${text}`, path); return text;
@@ -67,18 +67,19 @@ export async function readPlan(project: PlanningProject): Promise<PlanningDocume
   requireValue(dashboardPath === join(project.docsRoot, 'plan', 'Dashboard.md'), 'Dashboard must belong to the selected docs root', dashboardPath);
   const dashboard = await read(dashboardPath); const planRoot = dirname(dashboardPath);
   const active = oneTable(dashboard, section(dashboard, '活跃任务'), headers);
-  requireValue(active.headers.length === headers.length, 'Unexpected active table columns', dashboardPath);
+  requireValue(active.headers.length === headers.length, `Unexpected active table columns; expected ${headers.join(' | ')}`, dashboardPath, active.headerLine);
   const tasks: PlanningTask[] = []; const declaredDependencies = new Map<string, { id: string; href?: string }[]>();
   const paths = new Set<string>();
-  for (const row of active.rows) {
+  for (const [rowIndex, row] of active.rows.entries()) {
+    const line = active.headerLine + 2 + rowIndex;
     const get = (name: string) => row.get(name)!;
     const match = /^([A-Za-z][A-Za-z0-9._-]{0,63}) — (\S.*)$/u.exec(get('任务').text);
-    requireValue(match, 'Expected Task ID — title', dashboardPath);
+    requireValue(match, '任务 column must contain Task ID — title', dashboardPath, line);
     const id = match[1]!;
-    requireValue(!tasks.some((task) => task.id === id), `Duplicate Task ${id}`, dashboardPath);
-    requireValue(states.has(get('状态').text), 'Unknown status or completed Task retained in active table', dashboardPath);
-    requireValue(['🔴 P0', '🟡 P1', '🟢 P2'].includes(get('优先级').text), 'Unknown priority', dashboardPath);
-    requireValue(get('下一步 / 阻塞').text !== '', 'Empty blocker is incomplete input', dashboardPath);
+    requireValue(!tasks.some((task) => task.id === id), `Duplicate Task ${id} in 任务 column`, dashboardPath, line);
+    requireValue(states.has(get('状态').text), `Task ${id}, 状态 column "${get('状态').text}" is outside the Runtime handoff states (${[...states].join(' / ')}). Use dev-harness-planning to prepare an automatic handoff only when the actual task state supports it`, dashboardPath, line);
+    requireValue(['🔴 P0', '🟡 P1', '🟢 P2'].includes(get('优先级').text), `Task ${id}, 优先级 column must contain 🔴 P0, 🟡 P1 or 🟢 P2`, dashboardPath, line);
+    requireValue(get('下一步 / 阻塞').text !== '', `Task ${id}, 下一步 / 阻塞 column must name the blocker or explicitly say 无`, dashboardPath, line);
     const link = exactlyOneLink(get('详情'), dashboardPath);
     const taskPath = await resolve(planRoot, link.href);
     const expected = join(planRoot, 'tasks', `${id}.md`);

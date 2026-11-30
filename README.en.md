@@ -8,6 +8,8 @@
 
 ## Current stage
 
+The workspace source version is `0.1.2`. This version improves project discovery, adds field and line diagnostics for command and planning tables, and fixes system tool mounts in Codex isolation. [Workspace manifest](package.json) · [Changelog](CHANGELOG.en.md#v012--2026-11-30)
+
 The shared Core supports serial task orchestration, independent acceptance, state, and recovery. The shared `run / status / worker` skills are in place. `dhr` provides read-only `doctor / status` commands and trusted service entry points for execution commands.
 
 Codex and DSH have verified packaged Task Executors, including task chains, independent acceptance, per-task commits, and recovery in the recorded WSL2 environment. Execution requires a successful capability probe on the actual host.

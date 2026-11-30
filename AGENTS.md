@@ -30,7 +30,7 @@
 - **架构模式**: 公共 Core / Adapter / Build 分层；contracts 定义版本化 Schema，Core 组合 discovery、planning、snapshot、state / lock、recovery、result、authorization、worker 与 orchestrator；统一 PlatformRegistry 显式注册 RuntimeAdapter 和 PluginPackager。默认独立 CLI 不注入宿主 Executor 或 Packager，仓库构建入口注入六平台 Packager，Codex / DSH 包内入口可在真实 probe 后装配 Executor。
 - **核心入口**: packages/cli/bin/dhr.mjs → 编译生成的 dist/bundle.js → packages/cli/src/index.ts；公共 API 入口为 packages/core/src/index.ts，构建目标注册入口为 build/targets/index.ts。
 - **核心调用链**: CLI 解析 doctor / status / run / resume / reconcile / build / validate / pack；doctor 只读诊断，status 从 run.json 及证据投影紧凑结果。可信 RuntimeServices 注入后，startRuntimeRun 经能力 probe、锁与旧 Run 门禁初始化状态；runLoop 重读 Planning、选择一个任务、冻结请求和验收输入、派发独立 Worker、验证结束证据、独立验收并按 Run 授权收尾。all-ready 每次接受后重读计划；恢复复用持久证据或以新 attempt / request / Session 继续。BuildPipeline 只从显式注册 Packager、锁定来源和共享元数据生成、校验、打包。通用独立 CLI 未配置宿主服务或平台 Packager 时明确 CAPABILITY_MISSING；Codex 插件 launcher 可从包内锁定来源装配 RuntimeServices。partial 保存 Worker-ended 后停止为 INTERRUPTED；noncompleted ending 不能通过 resume 自动继续，只有可信 worker-checkpoint 支持继续剩余工作，未改变的取消边界可新建 attempt 重试。
-- **版本识别依据**: 工程 package version 为 0.1.0；CORE_PROTOCOL_VERSION=1；protocol-lock.json 固定上游提交和文件摘要。
+- **版本识别依据**: 工程版本见根目录 `package.json` 的 `version` 字段。Core 协议使用 `CORE_PROTOCOL_VERSION=1`，上游提交和文件摘要见 `protocol-lock.json`。
 
 ## 1b. 文件信任等级
 
