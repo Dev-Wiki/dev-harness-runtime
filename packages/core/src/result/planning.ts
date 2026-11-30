@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import type { Token } from 'markdown-it';
-import { isRepoPath, parseContract, type Closure, type EvidenceRef, type Scope, type Snapshot } from '@dev-harness-runtime/contracts';
+import { isRepoPath, isReservedArchiveTaskId, parseContract, type Closure, type EvidenceRef, type Scope, type Snapshot } from '@dev-harness-runtime/contracts';
 import { parseMarkdown, section, links, oneTable, tables, textOf, type MarkdownDocument, type Cell, type Table } from '../planning/markdown.js';
+import { archiveHeaders, archiveInputs, archivedEvidence, closureName, closureRow, orderedClosures, type ClosureRecord } from '../planning/closures.js';
 import { assertUnchanged, pathContentHash } from '../snapshot/guard.js';
 import type { CapturedSnapshot } from '../snapshot/types.js';
 
@@ -28,7 +29,6 @@ export class PlanningDeltaError extends Error {
   constructor(message: string, readonly path?: string) { super(`${message}${path ? ` (${path})` : ''}`); this.name = 'PlanningDeltaError'; }
 }
 const activeHeaders = ['任务', '优先级', '状态', '依赖', '下一步 / 阻塞', '详情'];
-const archiveHeaders = ['任务编号', '完成日期', '验收摘要', '详情'];
 const recentSectionNames = new Set(['近期完成', '最近完成']);
 const hash = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 function check(condition: unknown, message: string, path?: string): asserts condition {
@@ -83,12 +83,60 @@ function target(base: string, href: string, files: Entries, mustExist = true): s
   return path;
 }
 
-function tokenShape(token: Token, path: string, files: Entries, dependencyAlias?: Scope['planning'], checkbox = false): unknown {
+function linksToSnapshot(packet: MarkdownDocument, path: string, files: Entries): boolean {
+  return links(packet.tokens).some((link) => !/[#?:]/u.test(link.href)
+    && target(packet.path, link.href, files, false) === path);
+}
+
+/** Both dispatch and independent acceptance resolve the declared destination from the original snapshot. */
+export function inspectArchiveDestination(scope: Scope, original: Snapshot, files: Map<string, Buffer>, left: Entries = new Map(original.paths.map((entry) => [entry.path, entry]))) {
+  const { planning } = scope; const { taskId, archiveIndexPath, archivePath } = planning;
+  check(!isReservedArchiveTaskId(taskId), 'Task ID collides with a reserved archive name (README or .closure-<digits>)', planning.taskPath);
+  const inputs = archiveInputs(original.paths, posix.dirname(planning.dashboardPath), taskId);
+  const snapshots = inputs.filter((path) => posix.basename(path) !== 'README.md');
+  const records: ClosureRecord[] = [];
+  for (const path of inputs.filter((path) => posix.basename(path) === 'README.md')) {
+    const index = document(files, path);
+    const indexes = tables(index, index.tokens).filter((table) => archiveHeaders.every((name) => table.headers.includes(name)));
+    for (const row of indexes.flatMap((table) => table.rows)) {
+      if (row.get('任务编号')?.text.toLowerCase() !== taskId.toLowerCase()) continue;
+      check(row.get('任务编号')!.text === taskId, 'Conflicting archive identity', path);
+      const record = closureRow(row, taskId, path);
+      const resolved = target(path, record.href, left);
+      check(resolved === posix.join(posix.dirname(path), closureName(taskId, record.number)), 'Archive path and closure number disagree', path);
+      records.push({ ...record, path: resolved, predecessor: record.predecessorHref ? target(path, record.predecessorHref, left) : undefined });
+    }
+  }
+  const history = orderedClosures(taskId, records, snapshots);
+  const previous = history.at(-1);
+  const next = posix.join(posix.dirname(archiveIndexPath), closureName(taskId, history.length + 1));
+  check(archivePath === next && content(left, next) === null, `Expected unused archive destination ${next} for closure ${history.length + 1}`, archivePath);
+  const evidence = new Set<string>();
+  for (const record of history) {
+    const packet = document(files, record.path);
+    for (const href of archivedEvidence(packet, taskId)) evidence.add(target(record.path, href, left));
+    check(!record.predecessor || linksToSnapshot(packet, record.predecessor, left), 'Archived packet lacks its indexed predecessor link', record.path);
+  }
+  if (previous) {
+    const active = document(files, planning.taskPath);
+    check(linksToSnapshot(active, previous.path, left), `Reopened packet must link the latest closure ${previous.path}`, active.path);
+    const index = document(files, archiveIndexPath);
+    oneTable(index, index.tokens, [...archiveHeaders, '关闭次数', '前次']);
+  }
+  const protectedPaths = [...evidence, ...snapshots];
+  for (const path of protectedPaths) {
+    check(!scope.files.includes(path) && !scope.directories.some((directory) => path === directory || path.startsWith(`${directory}/`)),
+      'Declared writable scope overlaps an immutable closure or its verification evidence', path);
+  }
+  return { history, previous, evidence, protectedPaths };
+}
+type DependencyAlias = Scope['planning'] & { history?: readonly string[] };
+function tokenShape(token: Token, path: string, files: Entries, dependencyAlias?: DependencyAlias, checkbox = false): unknown {
   const attrs = (token.attrs ?? []).map(([name, value]) => {
     if (name !== 'href') return [name, value];
     check(typeof value === 'string', 'Markdown link must have a textual reference', path);
     const resolved = target(path, value, files, false);
-    const aliased = dependencyAlias && [dependencyAlias.taskPath, dependencyAlias.archivePath].includes(resolved);
+    const aliased = dependencyAlias && [dependencyAlias.taskPath, dependencyAlias.archivePath, ...(dependencyAlias.history ?? [])].includes(resolved);
     return [name, aliased ? `task:${dependencyAlias.taskId}` : resolved];
   });
   return { type: token.type, tag: token.tag, nesting: token.nesting, level: token.level, hidden: token.hidden,
@@ -96,7 +144,7 @@ function tokenShape(token: Token, path: string, files: Entries, dependencyAlias?
     info: token.type === 'list_item_open' ? '' : token.info,
     children: token.children?.map((child) => tokenShape(child, path, files, dependencyAlias, checkbox)) ?? [] };
 }
-function shapes(tokens: readonly Token[], path: string, files: Entries, alias?: Scope['planning'], checkbox = false): unknown[] {
+function shapes(tokens: readonly Token[], path: string, files: Entries, alias?: DependencyAlias, checkbox = false): unknown[] {
   return tokens.map((token) => tokenShape(token, path, files, alias, checkbox));
 }
 function bodyName(document: MarkdownDocument, at: number): string {
@@ -135,7 +183,7 @@ function removeTable(document: MarkdownDocument, tokens: readonly Token[], heade
   }
   return result;
 }
-function rowShape(row: Map<string, Cell>, path: string, files: Entries, planning?: Scope['planning']): unknown[] {
+function rowShape(row: Map<string, Cell>, path: string, files: Entries, planning?: DependencyAlias): unknown[] {
   return [...row].map(([name, cell]) => [name, shapes(cell.tokens, path, files, name === '依赖' ? planning : undefined)]);
 }
 function activeRows(document: MarkdownDocument, files: Entries): { table: Table; ids: string[] } {
@@ -220,13 +268,13 @@ function recentItems(document: MarkdownDocument, files: Entries): { items: { tok
   return { items, rest };
 }
 
-function dashboardDelta(before: MarkdownDocument, after: MarkdownDocument, left: Entries, right: Entries, planning: Scope['planning']): void {
+function dashboardDelta(before: MarkdownDocument, after: MarkdownDocument, left: Entries, right: Entries, planning: Scope['planning'], history: string[]): void {
   const old = activeRows(before, left); const next = activeRows(after, right);
   check(equal(old.table.headers, next.table.headers), 'Active table columns changed', after.path);
   check(old.ids.includes(planning.taskId) && !next.ids.includes(planning.taskId), 'Current Task must leave the active table', after.path);
   check(equal(next.ids, old.ids.filter((id) => id !== planning.taskId)), 'Other active Task identities or row order changed', after.path);
   const remaining = old.table.rows.filter((_, index) => old.ids[index] !== planning.taskId);
-  check(equal(remaining.map((row) => rowShape(row, before.path, left, planning)), next.table.rows.map((row) => rowShape(row, after.path, right, planning))), 'Another Task status, priority, dependency, blocker, title or scope link changed', after.path);
+  check(equal(remaining.map((row) => rowShape(row, before.path, left, { ...planning, history })), next.table.rows.map((row) => rowShape(row, after.path, right, planning))), 'Another Task status, priority, dependency, blocker, title or scope link changed', after.path);
   const a = order(before, left, old.ids); const b = order(after, right, next.ids);
   check(a.items.some((item) => item.id === planning.taskId), 'Current Task was not in the authoritative work order', before.path);
   check(equal(a.items.filter((item) => item.id !== planning.taskId).map((item) => [item.id, shapes(item.tokens, before.path, left)]), b.items.map((item) => [item.id, shapes(item.tokens, after.path, right)])), 'Other Task order or order-item content changed', after.path);
@@ -242,11 +290,12 @@ function dashboardDelta(before: MarkdownDocument, after: MarkdownDocument, left:
   const added = recentAfter.items.filter((item) => item.target === planning.archivePath);
   check(added.length <= 1, 'Current completion is repeated in recent summaries', after.path);
   const kept = recentAfter.items.filter((item) => item.target !== planning.archivePath);
-  check(kept.length === Math.min(recentBefore.items.length, 5 - added.length), 'Unrelated recent completions were added or removed', after.path);
+  const priorSummaries = recentBefore.items.filter((item) => !added.length || !history.includes(item.target) || kept.some((entry) => entry.target === item.target));
+  check(kept.length === Math.min(priorSummaries.length, 5 - added.length), 'Unrelated recent completions were added or removed', after.path);
   let offset = 0;
   for (const item of kept) {
-    while (offset < recentBefore.items.length && !equal(shapes(recentBefore.items[offset]!.tokens, before.path, left), shapes(item.tokens, after.path, right))) offset++;
-    check(offset < recentBefore.items.length, 'Existing recent completion was rewritten or reordered', after.path); offset++;
+    while (offset < priorSummaries.length && !equal(shapes(priorSummaries[offset]!.tokens, before.path, left), shapes(item.tokens, after.path, right))) offset++;
+    check(offset < priorSummaries.length, 'Existing recent completion was rewritten or reordered', after.path); offset++;
   }
   const mutable = new Set(['当前工作顺序', '活跃任务']);
   check(equal(shapes(withoutSections(before, mutable, recentSectionNames), before.path, left), shapes(withoutSections(after, mutable, recentSectionNames), after.path, right)), 'Dashboard changed outside the current Task lifecycle', after.path);
@@ -269,22 +318,24 @@ function packetDelta(before: MarkdownDocument, archive: MarkdownDocument, left: 
   check(equal(shapes(withoutSections(before, mutable, new Set(['完成验收结果'])), before.path, left), shapes(withoutSections(archive, mutable, new Set(['完成验收结果'])), archive.path, right)), 'Task packet changed beyond acceptance and archive relocation', archive.path);
 }
 
-function archiveIndexDelta(before: MarkdownDocument | undefined, after: MarkdownDocument, left: Entries, right: Entries, planning: Scope['planning']): void {
+function archiveIndexDelta(before: MarkdownDocument | undefined, after: MarkdownDocument, left: Entries, right: Entries, planning: Scope['planning'], prior: ClosureRecord | undefined): void {
   const next = oneTable(after, after.tokens, archiveHeaders);
   const old = before ? oneTable(before, before.tokens, archiveHeaders) : undefined;
   if (old) check(equal(old.headers, next.headers), 'Archive index columns changed', after.path);
   const previous = old?.rows ?? [];
-  check(previous.every((row) => row.get('任务编号')!.text !== planning.taskId), 'Repeated closure is not supported by this execution scope', after.path);
+  if (old && before) {
+    const originalRows = before.lines.slice(old.headerLine + 1, old.headerLine + 1 + previous.length);
+    check(equal(originalRows, after.lines.slice(next.headerLine + 1, next.headerLine + 1 + previous.length)), 'Existing archive index entries changed', after.path);
+  }
   check(next.rows.length === previous.length + 1, 'Archive index must append exactly the current Task', after.path);
   check(equal(previous.map((row) => rowShape(row, before!.path, left)), next.rows.slice(0, -1).map((row) => rowShape(row, after.path, right))), 'Existing archive index entries changed', after.path);
   const row = next.rows.at(-1)!;
   check(row.get('任务编号')!.text === planning.taskId, 'Appended archive identity does not match the current Task', after.path);
-  const date = row.get('完成日期')!.text;
-  check(/^\d{4}-\d{2}-\d{2}$/u.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date), 'Invalid archive completion date', after.path);
-  check(row.get('验收摘要')!.text !== '', 'Archive acceptance summary is missing', after.path);
-  const detail = links(row.get('详情')!.tokens);
-  check(detail.length === 1 && row.get('详情')!.text === detail[0]!.text && target(after.path, detail[0]!.href, right) === planning.archivePath, 'Archive index does not link the authorized archive', after.path);
-  check((row.get('关闭次数')?.text ?? '1') === '1' && (!row.has('前次') || row.get('前次')!.text === '无'), 'Unexpected repeated closure or predecessor claim', after.path);
+  const record = closureRow(row, planning.taskId, after.path);
+  check(target(after.path, record.href, right) === planning.archivePath, 'Archive index does not link the authorized archive', after.path);
+  check(record.number === (prior?.number ?? 0) + 1 && (!prior || record.date >= prior.date), 'Appended closure number or date is out of order', after.path);
+  check((record.predecessorHref ? target(after.path, record.predecessorHref, right) : undefined) === prior?.path,
+    'Appended index entry must link the immediately preceding snapshot', after.path);
   if (before) check(equal(shapes(removeTable(before, before.tokens, archiveHeaders), before.path, left), shapes(removeTable(after, after.tokens, archiveHeaders), after.path, right)), 'Archive index prose changed outside the appended row', after.path);
 }
 
@@ -322,18 +373,15 @@ export function validatePlanningDelta(input: PlanningDeltaInput): PlanningDeltaE
   check(left.get(planning.taskPath)!.mode === right.get(planning.archivePath)!.mode, 'Archive changed the Task packet file mode');
   for (const path of new Set([...left.keys(), ...right.keys()])) {
     if (path.startsWith(`${root}/`) && !paths.includes(path)) check(pathContentHash(left.get(path)) === pathContentHash(right.get(path)), 'Another Planning file changed or was omitted from evidence', path);
-    if (!path.startsWith(`${root}/archive/`) || content(left, path) === null) continue;
-    const name = posix.basename(path);
-    check(name !== `${planning.taskId}.md` && !name.startsWith(`${planning.taskId}.closure-`), 'Current Task already has a closure in this or another milestone; repeated closure is unsupported', path);
-    if (name === 'README.md') {
-      const index = document(beforeFiles, path);
-      for (const table of tables(index, index.tokens)) check(table.rows.every((row) => row.get('任务编号')?.text !== planning.taskId), 'Existing milestone index already claims this Task', path);
-    }
   }
+  const { history, previous, evidence } = inspectArchiveDestination(scope, input.before.snapshot, beforeFiles, left);
+  for (const path of evidence) check(pathContentHash(left.get(path)) === pathContentHash(right.get(path)), 'Historical verification evidence changed', path);
   const beforeDashboard = document(beforeFiles, planning.dashboardPath); const afterDashboard = document(afterFiles, planning.dashboardPath);
-  dashboardDelta(beforeDashboard, afterDashboard, left, right, planning);
-  packetDelta(document(beforeFiles, planning.taskPath), document(afterFiles, planning.archivePath), left, right, planning.taskId);
-  archiveIndexDelta(content(left, planning.archiveIndexPath) === null ? undefined : document(beforeFiles, planning.archiveIndexPath), document(afterFiles, planning.archiveIndexPath), left, right, planning);
+  dashboardDelta(beforeDashboard, afterDashboard, left, right, planning, history.map((record) => record.path));
+  const archive = document(afterFiles, planning.archivePath);
+  check(!previous || linksToSnapshot(archive, previous.path, right), 'Reclosed packet must retain its predecessor link', archive.path);
+  packetDelta(document(beforeFiles, planning.taskPath), archive, left, right, planning.taskId);
+  archiveIndexDelta(content(left, planning.archiveIndexPath) === null ? undefined : document(beforeFiles, planning.archiveIndexPath), document(afterFiles, planning.archiveIndexPath), left, right, planning, previous);
   const refs = (files: Map<string, Buffer>) => [...files].map(([path, bytes]): EvidenceRef => ({ schemaVersion: 1, path, sha256: hash(bytes) }));
   return { taskId: planning.taskId, paths, beforeRefs: refs(beforeFiles), afterRefs: refs(afterFiles), baselineHarnessRef: { ...input.before.snapshot.harnessRef } };
 }

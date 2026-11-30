@@ -8,7 +8,7 @@ dev-harness 的统一执行 Runtime 与多平台插件分发层。任务选择�
 
 ## 当前阶段
 
-当前源码版本为 `0.1.2`。本版改进了项目发现、命令表和计划表的行列诊断，修复了 Codex 系统工具的隔离挂载。版本由工作区清单统一维护。[源码版本](package.json) · [变更记录](CHANGELOG.md#v012--2026-11-30)
+当前源码版本为 `0.1.3`。重开的同一任务可以在原里程碑或后续里程碑再次自动关闭。交接时填写下一次关闭的归档路径，并在任务正文链接前次快照。[源码版本](package.json) · [变更记录](CHANGELOG.md#v013--2026-11-30)
 
 公共 Core 已接通串行任务编排、独立验收、状态与恢复；共享 run / status / worker Skill 已建立。`dhr` 提供只读 doctor / status 和运行命令的可信服务入口。Codex 与 DSH Executor 已通过原始 Worker、三任务链、独立验收、逐任务提交及恢复验收。Codex、DSH、Cursor、OpenCode、Antigravity 和 Portable 的九个本地产物已通过统一打包验证；Antigravity 模型会话内 Skill 调用经用户豁免，尚未实测。各平台能力边界见[能力矩阵](docs/PLATFORM_MATRIX.md)及逐平台验证记录。
 

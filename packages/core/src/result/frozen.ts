@@ -7,6 +7,7 @@ import { readConfirmedVerificationCommands } from '../discovery/project.js';
 import type { LockHandle } from '../lock/index.js';
 import { AcceptanceError, parseLiteralCommand, requireAcceptance } from './command.js';
 export { AcceptanceError, parseLiteralCommand, requireAcceptance } from './command.js';
+import { archiveInputs } from '../planning/closures.js';
 import { parseMarkdown, section } from '../planning/markdown.js';
 import { loadRecoverySnapshot, sameRecord } from '../recovery/evidence.js';
 import { recaptureSnapshot } from '../snapshot/capture.js';
@@ -120,7 +121,7 @@ function frozenPaths(request: TaskExecutionRequest, snapshot: CapturedSnapshot):
   const root = planning.dashboardPath.slice(0, planning.dashboardPath.lastIndexOf('/'));
   return [...request.verificationPlan.sources.map((source) => source.path), snapshot.snapshot.gitWorkflowRef.path,
     planning.taskPath, planning.dashboardPath, planning.archiveIndexPath,
-    ...snapshot.snapshot.paths.filter((entry) => entry.type === 'file' && entry.path.startsWith(`${root}/archive/`) && entry.path.endsWith('/README.md')).map((entry) => entry.path)];
+    ...archiveInputs(snapshot.snapshot.paths, root, planning.taskId)];
 }
 
 /** Call after publishing execute intent and before dispatch. Never reconstruct old input from a Worker's new files. */

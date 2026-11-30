@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+## v0.1.3 — 2026-11-30
+
+### Changed
+
+- Reopened tasks can close again in the same or another milestone. Dispatch and independent acceptance verify the closure number, predecessor and next archive destination, preserving historical snapshots and verification evidence.
+- Archived dependencies resolve to the latest closure across milestones using explicit predecessor links. Duplicate numbers, broken chains, unindexed snapshots and incorrect destinations identify the affected files.
+
 ## v0.1.2 — 2026-11-30
 
 ### Added

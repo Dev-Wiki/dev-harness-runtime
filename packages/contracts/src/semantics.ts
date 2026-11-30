@@ -1,5 +1,5 @@
 import { posix, win32 } from 'node:path';
-import type { Scope, ProtocolSource } from './common.js';
+import { isReservedArchiveTaskId, type Scope, type ProtocolSource } from './common.js';
 import { CAPABILITY_NAMES, type AcceptedTaskExecutionResult, type TaskExecutionRequest, type TaskExecutionResult, type VerificationEvidence, type VerificationPlan, type ExecutorCapabilities } from './execution.js';
 
 function invariant(condition: boolean, message: string): asserts condition {
@@ -17,7 +17,12 @@ export function validateScope(scope: Scope): void {
   unique(paths); unique([...scope.files, ...scope.directories]);
   unique([...new Set([...paths, ...scope.files, ...scope.directories])]);
   invariant([...paths, ...scope.files, ...scope.directories].every(editable), 'Git/private state is outside editable scope');
-  invariant(planning.taskPath.endsWith(`/${planning.taskId}.md`) && planning.archivePath.endsWith(`/${planning.taskId}.md`), 'Planning paths must identify the Task');
+  invariant(!isReservedArchiveTaskId(planning.taskId), 'Task ID collides with a reserved archive name (README or .closure-<digits>)');
+  const archive = posix.basename(planning.archivePath);
+  const prefix = `${planning.taskId}.closure-`;
+  const number = Number(archive.slice(prefix.length, -3));
+  const repeated = Number.isSafeInteger(number) && number >= 2 && archive === `${prefix}${number}.md`;
+  invariant(planning.taskPath.endsWith(`/${planning.taskId}.md`) && (archive === `${planning.taskId}.md` || repeated), 'Planning paths must identify the Task');
 }
 export function validateProtocolSource(value: ProtocolSource): void {
   unique(value.files.map((file) => file.path));

@@ -33,3 +33,18 @@ test('scope rejects case aliases across code and Planning authorization', () => 
   request.scope.files.push(request.scope.planning.taskPath.toUpperCase());
   assert.throws(() => parseContract('taskExecutionRequest', request), ContractValidationError);
 });
+
+test('task scope reserves archive index and numbered filenames while accepting independent dotted IDs', () => {
+  for (const [id, allowed] of [['A.closure-note', true], ['A.CLOSURE-02', false], ['ReAdMe', false]]) {
+    const scope = fixture('request').scope;
+    Object.assign(scope.planning, { taskId: id, taskPath: `docs/plan/tasks/${id}.md`, archivePath: `docs/plan/archive/V1/${id}.md` });
+    if (allowed) assert.doesNotThrow(() => parseContract('scope', scope));
+    else assert.throws(() => parseContract('scope', scope), ContractValidationError);
+  }
+  for (const [name, allowed] of [['A.closure-2.md', true], ['A.closure-1.md', false], ['A.closure-02.md', false], ['Other.closure-2.md', false]]) {
+    const scope = fixture('request').scope;
+    Object.assign(scope.planning, { taskId: 'A', taskPath: 'docs/plan/tasks/A.md', archivePath: `docs/plan/archive/V1/${name}` });
+    if (allowed) assert.doesNotThrow(() => parseContract('scope', scope));
+    else assert.throws(() => parseContract('scope', scope), ContractValidationError);
+  }
+});

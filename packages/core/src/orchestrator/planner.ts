@@ -3,6 +3,8 @@ import { relative, sep, posix } from 'node:path';
 import { isRepoPath, parseContract, type VerificationPlan } from '@dev-harness-runtime/contracts';
 import { readConfirmedVerificationCommands } from '../discovery/project.js';
 import { parseMarkdown, section } from '../planning/markdown.js';
+import { archiveInputs } from '../planning/closures.js';
+import { inspectArchiveDestination, PlanningDeltaError } from '../result/planning.js';
 import { PlanningError } from '../planning/types.js';
 import { readSnapshotFiles, parseLiteralCommand } from '../result/frozen.js';
 import type { RuntimeServices, PreparedTask } from './types.js';
@@ -70,7 +72,7 @@ export async function prepareDeclaredPlanningTask(input: PrepareInput): Promise<
     || dashboardPath !== `${docsPath}/plan/Dashboard.md`) {
     error(taskPath, 'Selected Task and Dashboard do not belong to the discovered plan');
   }
-  const files = await readSnapshotFiles(before, [taskPath, 'HARNESS.md']);
+  const files = await readSnapshotFiles(before, [taskPath, 'HARNESS.md', ...archiveInputs(before.snapshot.paths, posix.dirname(dashboardPath), task.id)]);
   const taskBytes = files.get(taskPath); const harnessBytes = files.get('HARNESS.md');
   if (!taskBytes || !harnessBytes) error(taskPath, 'Task and HARNESS must be frozen regular files');
   const utf8 = (bytes: Uint8Array, path: string) => {
@@ -99,17 +101,20 @@ export async function prepareDeclaredPlanningTask(input: PrepareInput): Promise<
   const archivePath = declaredScope.archivePath;
   if (typeof archivePath !== 'string' || !isRepoPath(archivePath)
     || !archivePath.startsWith(`${docsPath}/plan/archive/`)
-    || archivePath.split('/').length !== docsPath.split('/').length + 4
-    || !archivePath.endsWith(`/${task.id}.md`)) {
+    || archivePath.split('/').length !== docsPath.split('/').length + 4) {
     error(taskPath, 'Archive path must identify this Task in one plan milestone');
   }
   const archiveIndexPath = posix.join(posix.dirname(archivePath), 'README.md');
   sourceHash(input, archiveIndexPath);
-  if (before.snapshot.paths.some((entry) => entry.path === archivePath && entry.type !== 'missing')) {
-    error(taskPath, 'Target Task archive already exists');
+  const declaration = { schemaVersion: 1 as const, files: scopeFiles, directories: scopeDirectories,
+    planning: { taskId: task.id, taskPath, archivePath, archiveIndexPath, dashboardPath } };
+  let protectedPaths: string[];
+  try { ({ protectedPaths } = inspectArchiveDestination(declaration, before.snapshot, files)); }
+  catch (err) {
+    if (err instanceof PlanningDeltaError) error(taskPath, err.message);
+    throw err;
   }
-  const scope = parseContract('scope', { schemaVersion: 1, files: scopeFiles, directories: scopeDirectories,
-    planning: { taskId: task.id, taskPath, archivePath, archiveIndexPath, dashboardPath } });
+  const scope = parseContract('scope', declaration);
   const acceptance = section(packet, '验收标准').filter((token) => token.type === 'inline' && /^\[[ xX]\]\s+/u.test(token.content))
     .map((token, index) => ({ id: `criterion-${index + 1}`, text: token.content.replace(/^\[[ xX]\]\s+/u, '').trim() }));
   if (acceptance.length === 0) error(taskPath, 'Task has no acceptance checkboxes');
@@ -143,6 +148,9 @@ export async function prepareDeclaredPlanningTask(input: PrepareInput): Promise<
     }
     return { id: entry.id, acceptanceIds: identities(entry.criteria, taskPath, acceptance.length), description: entry.description };
   });
+  for (const path of commands.flatMap((command) => command.writableArtifacts)) {
+    if (protectedPaths.some((item) => item === path || item.startsWith(`${path}/`))) error(taskPath, `Verification artifact overlaps immutable closure history: ${path}`);
+  }
   const verificationPlan = parseContract('verificationPlan', { schemaVersion: 1, sources, commands, manual });
   const covered = new Set([...commands, ...manual].flatMap((check) => check.acceptanceIds));
   if (covered.size !== acceptance.length || acceptance.some((criterion) => !covered.has(criterion.id))) {

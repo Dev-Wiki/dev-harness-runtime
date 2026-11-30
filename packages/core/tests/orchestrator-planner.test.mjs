@@ -74,3 +74,27 @@ test('manual Planning packets require an explicit runtime handoff before automat
     return true;
   });
 });
+
+for (const [name, candidate, link, permitted] of [
+  ['next global number', 'A.closure-2.md', 'A.md', true],
+  ['skipped number', 'A.closure-3.md', 'A.md', false],
+  ['reused first name', 'A.md', 'A.md', false],
+  ['missing predecessor', 'A.closure-2.md', 'OLD.md', false],
+]) {
+  test(`prepare a reopened task with ${name}`, async (t) => {
+    const fixture = await setupRuntimeFixture(t);
+    const { root } = fixture;
+    const index = join(root, 'docs/plan/archive/M0/README.md');
+    await writeFile(index, await readFile(index, 'utf8') + '| A | 2026-09-15 | 首次完成 | [A](A.md) |\n');
+    const archive = await readFile(new URL('../../../tests/fixtures/planning/archive-packet.md', import.meta.url), 'utf8');
+    await writeFile(join(root, 'docs/plan/archive/M0/A.md'), archive.replace('../../../verification/A.md', '../../../../HARNESS.md'));
+    const dest = join(root, 'docs/plan/archive/M1/README.md');
+    await writeFile(dest, (await readFile(dest, 'utf8')).replace('详情 |', '详情 | 关闭次数 | 前次 |').replace('---|\n', '---|---|---|\n').replace('(HIST.md) |', '(HIST.md) | 1 | 无 |'));
+    const active = join(root, 'docs/plan/tasks/A.md');
+    await writeFile(active, await readFile(active, 'utf8') + `\n## 重新打开\n\n前次 [A](../archive/M0/${link})。\n`);
+    const archivePath = `docs/plan/archive/M1/${candidate}`;
+    const { input } = await prepare(fixture, configuration({ scope: { archivePath } }));
+    if (permitted) assert.equal((await prepareDeclaredPlanningTask(input)).scope.planning.archivePath, archivePath);
+    else await assert.rejects(prepareDeclaredPlanningTask(input), /Expected unused archive destination|Reopened packet must link/u);
+  });
+}

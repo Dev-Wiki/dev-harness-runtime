@@ -58,14 +58,14 @@ Codex 包内 `dhr run` 在已选中的 Task 执行包内读取一个 `## Runtime
 }
 ```
 
-`scope.files` 和 `scope.directories` 必须精确等于“影响文件”列表里的仓库相对代码路径；目录在列表中以 `/` 结尾，在 JSON 中不带尾斜线。配置不能暗中扩大范围。`archivePath` 指向同一 docs root 的一个里程碑下 `<Task-ID>.md`；同目录 `README.md` 必须已存在，目标归档尚不存在。`criteria` 是“验收标准”复选框从 1 开始的序号，每项必须被至少一个验证项覆盖。`verification.sources` 列出验证所需且不会被本 Task 修改的额外输入；Core 自动加入原始 `HARNESS.md` 和当前 Task，冻结这些文件的字节摘要。会由 Worker 修改的候选文件不能列为冻结源。`writableArtifacts` 仅用于受控验证进程的明确产物，不授予 Worker 写入范围。人工项虽可声明，但当前 Codex 包没有可信人工确认通道，因而在派发前拒绝该 Task。缺字段、额外字段、路径或命令不一致均失败；不会执行项目提供的 JS 配置。
+`scope.files` 和 `scope.directories` 必须精确等于“影响文件”列表里的仓库相对代码路径；目录在列表中以 `/` 结尾，在 JSON 中不带尾斜线。配置不能暗中扩大范围。`archivePath` 指向同一 docs root 的一个里程碑下的下一次关闭快照，首次为 `<Task-ID>.md`，后续为 `<Task-ID>.closure-N.md`。同目录 `README.md` 必须已存在，目标归档尚不存在。`criteria` 是“验收标准”复选框从 1 开始的序号，每项必须被至少一个验证项覆盖。`verification.sources` 列出验证所需且不会被本 Task 修改的额外输入；Core 自动加入原始 `HARNESS.md` 和当前 Task，冻结这些文件的字节摘要。会由 Worker 修改的候选文件不能列为冻结源。`writableArtifacts` 仅用于受控验证进程的明确产物，不授予 Worker 写入范围。人工项虽可声明，但当前 Codex 包没有可信人工确认通道，因而在派发前拒绝该 Task。缺字段、额外字段、路径或命令不一致均失败；不会执行项目提供的 JS 配置。
 
 ### 依赖完成证据
 
 - 若同 ID 仍在活跃表，任何旧归档都不算该依赖已完成，包括重开任务。
 - 不在活跃表的依赖按 ID 查询 `archive/*/README.md` 索引；只读相关索引行和匹配快照，不加载所有历史任务正文。
 - 一个有效归档索引行必须有精确 ID、完成日期、非空验收摘要和存在的归档 Task 链接；正文要有完成验收结果和验证证据引用。证据缺失或多个归档无法确定最新闭合记录时拒绝。
-- 同里程碑多次闭合采用上游的 `ID.md`、`ID.closure-N.md` 序号；只接受索引明确的闭合序号和前次关系。跨里程碑歧义由计划维护者明确，Runtime 不自行按目录字典序选取。
+- 新的 Task ID 须避开 `README` 和以 `.closure-<数字>` 结尾的名称（忽略大小写），以免首次归档与索引或其他任务的关闭记录重名。同一 ID 在整个计划内连续计数。首次使用 `ID.md`，后续使用 `ID.closure-N.md`（N 从 2 开始）。例如 `M2/K1.closure-2.md` 的索引行与正文都链接 `../M1/K1.md`。关闭号重复、跳号、日期倒退或前次链接缺失时，诊断指出需要核对的文件。
 - 这表示项目已归档的完成声明及其可追溯依据，并非 Runtime 重新执行所有历史验收。相关索引和快照哈希纳入本次选择快照，防止依赖证据在启动前后漂移。
 - 新 Run 的 DISCOVERY 还必须检查本 worktree 旧 Run 的未解决 pendingOperation。某份归档若来自尚未被 Core 接受的 lifecycle delta，不能因新建 Run 就变成历史完成证据；在 §6 的显式对齐完成前，整个 worktree 拒绝新的执行 Run。
 
@@ -314,7 +314,7 @@ Planning 使用 [markdown-it 的结构 token](https://markdown-it.github.io/mark
 
 `readPlan` 返回 `order`、`tasks` 和本次读取的 `references[{path,sha256}]`。Task Packet 的标题须与 ID 一致，并检查背景、执行上下文的四类输入、范围、影响文件、验收 checkbox、验证方法和停止条件章节；缺项标为 contextComplete=false，选择时阻止执行。该结构检查不等于证明需求内容正确或所有执行条件已经满足。
 
-归档查询只读索引与被依赖 ID 的快照 / 证据引用；不会预读其他任务的历史正文。首次闭合使用 ID.md，后续要求索引 `关闭次数` 连续且日期不倒退、`前次` 列链接紧邻前次快照，正文也链接前次快照。多个里程碑对同一 ID 的闭合仍属歧义，需要项目消除歧义。依赖仍在活跃表时始终未完成，旧归档不能使其通过。索引、相关闭合记录和证据文件的原始字节摘要进入 references。
+归档查询只读索引与被依赖 ID 的快照 / 证据引用；不会预读其他任务的历史正文。首次闭合使用 ID.md，后续要求索引 `关闭次数` 连续且日期不倒退、`前次` 列链接紧邻前次快照，正文也链接前次快照。重开交接须从当前任务包链接最新快照，在 `scope.archivePath` 声明目标里程碑的下一合法路径。目标索引须预先包含 `关闭次数` 和 `前次` 两列。Core 在派发前核验全计划的关闭链，在验收时从原快照重验，保护各次历史正文及其验证证据。首次关闭仍支持原有四列索引。依赖仍在活跃表时始终未完成，旧归档不能使其通过。索引、相关闭合记录和证据文件的原始字节摘要进入 references。
 
 选择返回 selected / blocked / completed(queueExhausted)。不存在的 explicit Task 抛 `PlanningError` / TASK_NOT_FOUND；结构损坏、缺文件、空白 blocker、未知状态、缺失 ready 顺序项等抛带 code、path、可用行号的错误。非空且不符合“无”规则的 blocker 返回 blocked。all-ready 每次只选一个 Task，调用方须在接受结果后重新读取，不能缓存整批任务直接执行。
 

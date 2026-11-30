@@ -52,7 +52,7 @@ try {
   assert.equal(packaged.adapters.get('dsh').id, 'dsh');
   const { stdout: cliVersion } = await execute(nodeBinary, [join(installedRoot, 'scripts/dhr.mjs'), '--version'],
     { cwd: stage, encoding: 'utf8', maxBuffer: 1024 * 1024 });
-  assert.match(cliVersion, /0\.1\.2/u);
+  assert.match(cliVersion, /0\.1\.3/u);
   await mkdir(join(stage, 'repo'), { mode: 0o700 });
   const repoRoot = await realpath(join(stage, 'repo'));
   await mkdir(join(repoRoot, 'src'), { mode: 0o700 });

@@ -366,3 +366,15 @@ for (const [name, edit] of [
     await rejectsPlan(project);
   });
 }
+
+test('a dependency follows an explicit cross-milestone chain and rejects unindexed duplicates', async (t) => {
+  const project = await makeProject(t, { rows: [{ id: 'B', dependencies: '[A](archive/M2/A.closure-2.md)' }] });
+  await addArchive(project);
+  const index = repeatedClosureIndex.split('\n').filter((line) => !line.includes('| 1 | 无 |')).join('\n').replace('[A](A.md)', '[A](../M1/A.md)');
+  await write(project, 'docs/plan/archive/M2/README.md', index);
+  await write(project, 'docs/plan/archive/M2/A.closure-2.md', await fixture('archive-packet.md') + '\n前次 [A](../M1/A.md)。\n');
+  const plan = await readPlan(project);
+  assert.equal(plan.tasks[0].dependencies[0].path, join(project.repoRoot, 'docs/plan/archive/M2/A.closure-2.md'));
+  await write(project, 'docs/plan/archive/M3/A.md', await fixture('archive-packet.md'));
+  await rejectsPlan(project);
+});

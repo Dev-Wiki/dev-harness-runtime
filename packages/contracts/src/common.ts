@@ -7,6 +7,8 @@ export const AttemptSchema = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE
 export const IdSchema = Type.String({ pattern: '^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$', maxLength: 64 });
 export const RunIdSchema = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' });
 export const TaskIdSchema = Type.String({ pattern: '^[A-Za-z][A-Za-z0-9._-]{0,63}$' });
+/** Avoid collisions between a task's first archive, a milestone index and another task's numbered closure. */
+export const isReservedArchiveTaskId = (id: string): boolean => /^README$|\.closure-\d+$/iu.test(id);
 export const TokenSchema = Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' });
 export const TextSchema = Type.String({ minLength: 1, maxLength: 4096 });
 export const HashSchema = Type.String({ pattern: '^[a-f0-9]{64}$' });

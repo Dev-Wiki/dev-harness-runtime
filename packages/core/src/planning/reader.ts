@@ -3,6 +3,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { resolveProjectPath } from '../discovery/paths.js';
 import { parseMarkdown, section, links, oneTable, tables, textOf, type Cell, type MarkdownDocument } from './markdown.js';
+import { archiveHeaders, archivedEvidence, closureName, closureRow, orderedClosures, possibleClosure, type ClosureRecord } from './closures.js';
 import { PlanningError, type PlanningDocument, type PlanningReference, type PlanningTask } from './types.js';
 const idPattern = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/u;
 const states = new Set(['📋 规划中', '🟢 待执行', '🚧 开发中', '📋 远期']);
@@ -125,51 +126,36 @@ export async function readPlan(project: PlanningProject): Promise<PlanningDocume
       if (error instanceof PlanningError && error.code === 'PATH_NOT_FOUND') throw new PlanningError('DEPENDENCY_UNRESOLVED', `No archive for ${id}`, planRoot); throw error;
     }
     const milestones = await readdir(root, { withFileTypes: true });
-    const candidates: { indexPath: string; path: string; number: number; date: string; predecessor?: string }[] = [];
+    const candidates: ClosureRecord[] = []; const snapshots: string[] = [];
     for (const milestone of milestones) {
       if (!milestone.isDirectory() && !milestone.isSymbolicLink()) continue;
       const milestonePath = await resolve(root, milestone.name);
+      for (const name of await readdir(milestonePath)) if (possibleClosure(name, id)) snapshots.push(join(milestonePath, name));
       try { await lstat(join(milestonePath, 'README.md')); } catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
         throw error;
       }
       const indexPath = await resolve(planRoot, `archive/${milestone.name}/README.md`); const index = await read(indexPath);
       for (const table of tables(index, index.tokens)) {
-        if (!['任务编号', '完成日期', '验收摘要', '详情'].every((header) => table.headers.includes(header))) continue;
+        if (!archiveHeaders.every((name) => table.headers.includes(name))) continue;
         for (const row of table.rows) {
-          if (row.get('任务编号')!.text !== id) continue;
-          const date = row.get('完成日期')!.text;
-          requireValue(/^\d{4}-\d{2}-\d{2}$/u.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date), 'Invalid archive completion date', indexPath);
-          requireValue(row.get('验收摘要')!.text !== '', 'Missing archive acceptance summary', indexPath);
-          const link = exactlyOneLink(row.get('详情')!, indexPath); const path = await resolve(dirname(indexPath), link.href);
-          const closure = row.get('关闭次数')?.text ?? '1';
-          requireValue(/^[1-9]\d*$/u.test(closure) && Number.isSafeInteger(Number(closure)), 'Invalid closure number', indexPath);
-          const number = Number(closure);
-          requireValue(dirname(path) === dirname(indexPath) && basename(path) === (number === 1 ? `${id}.md` : `${id}.closure-${number}.md`), 'Archive path and closure number disagree', indexPath);
-          const predecessor = row.get('前次');
-          if (number > 1) {
-            requireValue(predecessor && predecessor.text !== '无', 'Repeated closure index must identify its predecessor', indexPath);
-            const previousLink = exactlyOneLink(predecessor, indexPath);
-            candidates.push({ indexPath, path, number, date, predecessor: await resolve(dirname(indexPath), previousLink.href) });
-          } else candidates.push({ indexPath, path, number, date });
+          if (row.get('任务编号')?.text.toLowerCase() !== id.toLowerCase()) continue;
+          requireValue(row.get('任务编号')!.text === id, 'Conflicting archive identity', indexPath);
+          const record = closureRow(row, id, indexPath);
+          const path = await resolve(dirname(indexPath), record.href);
+          requireValue(path === join(dirname(indexPath), closureName(id, record.number)), 'Archive path and closure number disagree', indexPath);
+          const predecessor = record.predecessorHref ? await resolve(dirname(indexPath), record.predecessorHref) : undefined;
+          candidates.push({ ...record, path, predecessor });
         }
       }
     }
-    if (!candidates.length) throw new PlanningError('DEPENDENCY_UNRESOLVED', `Missing completed archive for ${id}`, root);
-    requireValue(new Set(candidates.map((entry) => entry.indexPath)).size === 1, `Ambiguous cross-milestone archive ${id}`, root);
-    candidates.sort((a, b) => a.number - b.number);
-    let previous: string | undefined; let previousDate = '';
-    for (let index = 0; index < candidates.length; index++) {
-      const candidate = candidates[index]!;
-      requireValue(candidate.number === index + 1 && candidate.date >= previousDate, 'Closure sequence is duplicate, incomplete or out of order', candidate.indexPath);
-      const archive = await read(candidate.path); packetProblems(archive, id);
-      const acceptance = section(archive, '验收标准').filter((token) => token.type === 'inline' && /^\[[ xX]\]/u.test(token.content));
-      requireValue(acceptance.length > 0 && acceptance.every((token) => /^\[[xX]\]\s+\S/u.test(token.content)), 'Archive acceptance is incomplete', candidate.path);
-      const evidence = links(section(archive, '验证证据'));
-      requireValue(evidence.length > 0, 'Archive lacks a verification evidence reference', candidate.path);
-      for (const link of evidence) { const path = await resolve(dirname(candidate.path), link.href); await evidenceBytes(path); }
+    const ordered = orderedClosures(id, candidates, snapshots);
+    if (!ordered.length) throw new PlanningError('DEPENDENCY_UNRESOLVED', `Missing completed archive for ${id}`, root);
+    for (const candidate of ordered) {
+      const archive = await read(candidate.path);
+      for (const href of archivedEvidence(archive, id)) await evidenceBytes(await resolve(dirname(candidate.path), href));
+      const previous = candidate.predecessor;
       if (previous) {
-        requireValue(candidate.predecessor === previous, 'Index predecessor must match the immediately previous closure', candidate.indexPath);
         let hasPrevious = false;
         for (const link of links(archive.tokens)) {
           if (/^[a-z]+:/iu.test(link.href) || /[#?]/u.test(link.href) || basename(link.href) !== basename(previous)) continue;
@@ -177,9 +163,8 @@ export async function readPlan(project: PlanningProject): Promise<PlanningDocume
         }
         requireValue(hasPrevious, 'Repeated closure lacks a link to its predecessor', candidate.path);
       }
-      previous = candidate.path; previousDate = candidate.date;
     }
-    archives.set(id, previous!); return previous!;
+    const latest = ordered.at(-1)!.path; archives.set(id, latest); return latest;
   };
   for (const task of tasks) for (const dependency of declaredDependencies.get(task.id)!) {
     requireValue(dependency.id !== task.id, 'Task cannot depend on itself', dashboardPath);
